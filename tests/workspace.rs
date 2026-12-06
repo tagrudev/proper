@@ -1444,3 +1444,113 @@ mod status {
         assert_eq!(pane.status, Some(Status::Attention));
     }
 }
+
+mod copying {
+    use super::*;
+    use proper::config::{Project, Projects};
+    use proper::tmux::Role;
+    use proper::workspace::Workspace;
+    use std::time::{Duration, Instant};
+
+    fn up(t: &TestServer) -> (Workspace, tempfile::TempDir, Project) {
+        let config = tempfile::tempdir().unwrap();
+        let path = config.path().join("project");
+        std::fs::create_dir(&path).unwrap();
+        let mut projects = Projects::default();
+        let project = projects.add("project", &path).unwrap().clone();
+        projects.save(config.path()).unwrap();
+        let ws = Workspace::new(
+            t.server.clone(),
+            config.path().to_path_buf(),
+            env!("CARGO_BIN_EXE_proper").into(),
+        );
+        ws.bootstrap(None).unwrap();
+        (ws, config, project)
+    }
+
+    fn screen(t: &TestServer, pane: &str) -> String {
+        t.server
+            .run(&t.server.argv(["capture-pane", "-p", "-t", pane]))
+            .unwrap()
+    }
+
+    #[test]
+    fn the_newest_buffer_is_the_one_copied_last() {
+        let t = TestServer::start();
+        let (_ws, _config, _project) = up(&t);
+        assert_eq!(t.server.newest_buffer().unwrap(), None);
+
+        t.server
+            .run(&t.server.argv(["set-buffer", "first"]))
+            .unwrap();
+        let first = t.server.newest_buffer().unwrap().unwrap();
+        t.server
+            .run(&t.server.argv(["set-buffer", "one\ntwo\nthree"]))
+            .unwrap();
+        let second = t.server.newest_buffer().unwrap().unwrap();
+
+        assert_ne!(first, second);
+        assert_eq!(t.server.buffer_text(&first).unwrap(), "first");
+        assert_eq!(t.server.buffer_text(&second).unwrap(), "one\ntwo\nthree");
+    }
+
+    #[test]
+    fn a_selection_copied_in_an_agent_pane_flashes_in_the_sidebar_footer() {
+        let t = TestServer::start();
+        let (ws, _config, project) = up(&t);
+        let agent = ws
+            .new_agent(
+                &project,
+                Some("lines"),
+                &[
+                    "sh".to_string(),
+                    "-c".to_string(),
+                    "echo one; echo two; sleep 1000".to_string(),
+                ],
+            )
+            .unwrap();
+        let panes = t.server.list_panes().unwrap();
+        let sidebar = panes
+            .iter()
+            .find(|p| p.window_id == agent.window_id && p.role == Some(Role::Sidebar))
+            .unwrap();
+        assert!(wait_until(|| screen(&t, &agent.pane_id).contains("two")));
+        assert!(wait_until(|| screen(&t, &sidebar.id).contains("lines")));
+        // let the one second fallback timer pass so it cannot be what refreshes the screen
+        std::thread::sleep(Duration::from_millis(1100));
+
+        let copy_mode = |command: &str| {
+            t.server
+                .run(
+                    &t.server
+                        .argv(["send-keys", "-t", &agent.pane_id, "-X", command]),
+                )
+                .unwrap()
+        };
+        t.server
+            .run(&t.server.argv(["copy-mode", "-t", &agent.pane_id]))
+            .unwrap();
+        copy_mode("history-top");
+        copy_mode("begin-selection");
+        copy_mode("cursor-down");
+        copy_mode("end-of-line");
+        let started = Instant::now();
+        copy_mode("copy-pipe-and-cancel");
+
+        assert!(
+            wait_until(|| screen(&t, &sidebar.id).contains(" copied 2 lines")),
+            "{}",
+            screen(&t, &sidebar.id)
+        );
+        assert!(
+            started.elapsed() < Duration::from_millis(400),
+            "took {:?}",
+            started.elapsed()
+        );
+        assert!(
+            wait_until(|| screen(&t, &sidebar.id).contains("? help")),
+            "the flash gives the footer back: {}",
+            screen(&t, &sidebar.id)
+        );
+    }
+}

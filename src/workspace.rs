@@ -30,6 +30,8 @@ const CHANGE_HOOKS: &[&str] = &[
     "pane-died",
     "pane-exited",
     "window-pane-changed",
+    // Leaving copy mode is how a selection gets copied.
+    "pane-mode-changed",
 ];
 const SHIPPED_CONF: &str = include_str!("../tmux.conf");
 
@@ -467,6 +469,7 @@ mod tests {
             "pane-died",
             "pane-exited",
             "window-pane-changed",
+            "pane-mode-changed",
         ] {
             let line = format!("set-hook -g {hook} 'wait-for -S {CHANGE_CHANNEL}'");
             assert!(conf.contains(&line), "missing {line} in\n{conf}");

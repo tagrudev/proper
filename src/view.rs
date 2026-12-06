@@ -16,6 +16,8 @@ const CURSOR: Color = Color::Indexed(237);
 
 const SPINNER: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const SPINNER_FRAME: Duration = Duration::from_millis(100);
+/// How long the footer keeps saying that something was copied.
+const COPY_FLASH: Duration = Duration::from_millis(1500);
 
 /// Launchers from `launchers.toml` are listed between the two halves.
 const HELP_STARTING: &[&str] = &[
@@ -34,13 +36,14 @@ const HELP_REST: &[&str] = &[
     " ?/Esc close help",
 ];
 
-/// `elapsed` is how long the sidebar has been running; it turns the spinner of working agents.
+/// `elapsed` is how long the sidebar has been running; it turns the spinner of working agents
+/// and ends the footer's copy flash.
 pub fn render(frame: &mut Frame, state: &State, elapsed: Duration) {
     let [body, footer] =
         Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(frame.area());
 
     frame.render_widget(Paragraph::new(body_lines(state, body, elapsed)), body);
-    frame.render_widget(Paragraph::new(footer_line(state)), footer);
+    frame.render_widget(Paragraph::new(footer_line(state, elapsed)), footer);
 }
 
 fn body_lines(state: &State, area: Rect, elapsed: Duration) -> Vec<Line<'static>> {
@@ -167,27 +170,34 @@ fn row_line(row: &Row, next_is_agent: bool, width: u16, elapsed: Duration) -> Li
     }
 }
 
-fn footer_line(state: &State) -> Line<'static> {
+fn footer_line(state: &State, elapsed: Duration) -> Line<'static> {
     if state.mode() == Mode::ConfirmKill
         && let Some(agent) = state.agent_at_cursor()
     {
         return Line::from(format!(" kill {}/{}? y/n", agent.project, agent.name)).yellow();
     }
-    match state.error() {
-        Some(error) => Line::from(format!(" {error}")).red(),
-        None if state.mode() == Mode::Find => Line::from(vec![
+    let copied = state
+        .copied()
+        .filter(|copied| elapsed.saturating_sub(copied.at) < COPY_FLASH);
+    match (state.error(), copied) {
+        (Some(error), _) => Line::from(format!(" {error}")).red(),
+        (None, Some(copied)) => {
+            let unit = if copied.lines == 1 { "line" } else { "lines" };
+            Line::from(format!(" copied {} {unit}", copied.lines)).green()
+        }
+        (None, None) if state.mode() == Mode::Find => Line::from(vec![
             " enter".into(),
             " claude  ".dim(),
             "tab".into(),
             " worktree".dim(),
         ]),
-        None if state.mode() == Mode::Worktree => Line::from(vec![
+        (None, None) if state.mode() == Mode::Worktree => Line::from(vec![
             " enter".into(),
             " start  ".dim(),
             "esc".into(),
             " cancel".dim(),
         ]),
-        None => {
+        (None, None) => {
             let leave = if state.in_tmux() { " detach" } else { " quit" };
             Line::from(vec![
                 " ?".into(),
@@ -414,6 +424,50 @@ mod tests {
         let out = lines(&find(&["proper"], "zzz"));
         assert_eq!(out[0], " /zzz");
         assert_eq!(out[1], " no match");
+    }
+
+    fn footer(state: &State, elapsed: Duration) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(30, 12)).unwrap();
+        terminal
+            .draw(|frame| render(frame, state, elapsed))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        (0..30)
+            .map(|x| buffer[(x, 11)].symbol().to_string())
+            .collect::<String>()
+            .trim_end()
+            .to_string()
+    }
+
+    #[test]
+    fn a_copy_shows_in_the_footer_for_a_moment() {
+        let copied = |lines| {
+            let state = State::new(tree(&["project"]), Some("%1".into()));
+            let at = Duration::from_secs(10);
+            reduce(state, Input::Copied { lines, at }).0
+        };
+        let state = copied(3);
+        assert_eq!(footer(&state, Duration::from_secs(10)), " copied 3 lines");
+        assert_eq!(
+            footer(&state, Duration::from_millis(11_400)),
+            " copied 3 lines"
+        );
+        assert_eq!(
+            footer(&state, Duration::from_millis(11_600)),
+            " ? help  / find  q detach"
+        );
+        assert_eq!(
+            footer(&copied(1), Duration::from_secs(10)),
+            " copied 1 line"
+        );
+    }
+
+    #[test]
+    fn an_error_outranks_a_copy_in_the_footer() {
+        let state = State::new(tree(&["project"]), Some("%1".into()));
+        let at = Duration::ZERO;
+        let (state, _) = reduce(state, Input::Copied { lines: 3, at });
+        assert_eq!(footer(&state.with_error("boom"), Duration::ZERO), " boom");
     }
 
     #[test]

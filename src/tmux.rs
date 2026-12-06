@@ -224,6 +224,16 @@ impl Server {
     pub fn list_panes(&self) -> Result<Vec<Pane>> {
         parse_panes(&self.run(&self.argv_list_panes())?)
     }
+
+    /// The name of the paste buffer filled last, if the server holds any.
+    pub fn newest_buffer(&self) -> Result<Option<String>> {
+        let names = self.run(&self.argv(["list-buffers", "-F", "#{buffer_name}"]))?;
+        Ok(names.lines().next().map(str::to_string))
+    }
+
+    pub fn buffer_text(&self, name: &str) -> Result<String> {
+        self.run(&self.argv(["show-buffer", "-b", name]))
+    }
 }
 
 #[cfg(test)]

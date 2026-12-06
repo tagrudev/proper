@@ -105,6 +105,11 @@ proper started.
 With the mouse: click an agent row to open it, click a project row to move the
 cursor, and the wheel scrolls the list.
 
+Text you copy in tmux's copy mode, by dragging over an agent pane or with the
+copy keys, shows in the sidebar footer as `copied 3 lines` for a moment. A
+selection made with the terminal's own mouse (holding Option or Shift in a
+program that takes the mouse itself) never reaches tmux and shows nothing.
+
 Anywhere: `M-Tab` or `prefix Tab` toggles focus between sidebar and agent. A
 mouse click on the sidebar does the same. The sidebar's cursor row turns grey
 while the sidebar has focus and goes plain when the agent does. `M-Tab` needs
@@ -151,7 +156,7 @@ profile.
   `projects.toml` and the hand-written `launchers.toml` in `~/.config/proper`.
 - Every sidebar re-reads `tmux list-panes -a` when a tmux hook signals a
   change (window switch, focus moving between panes, new or dead pane,
-  options set) and once a second as a fallback, so all of them agree without
+  options set, copy mode entered or left) and once a second as a fallback, so all of them agree without
   talking to each other. The hooks signal the `proper-changed` wait-for
   channel; each sidebar blocks on it.
 - `proper` heals before attaching: a window that lost its sidebar gets one
