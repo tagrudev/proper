@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use crate::config::Projects;
-use crate::tmux::{Death, Pane, Role, Status};
+use crate::tmux::{Death, Kind, Pane, Role, Status};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Agent {
@@ -17,6 +17,9 @@ pub struct Agent {
     pub dead: Option<Death>,
     pub command: String,
     pub status: Option<Status>,
+    pub kind: Option<Kind>,
+    /// When the agent took on its status, in seconds since the Unix epoch.
+    pub status_since: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,6 +74,8 @@ impl Tree {
                     dead: pane.dead.clone(),
                     command: pane.command.clone(),
                     status: pane.status,
+                    kind: pane.kind,
+                    status_since: pane.status_since,
                 });
             }
         }
@@ -177,6 +182,8 @@ mod tests {
         assert!(!claude.current);
         assert_eq!(claude.dead, None);
         assert_eq!(claude.command, "sleep");
+        assert_eq!(claude.kind, Some(Kind::Claude));
+        assert_eq!(claude.status_since, Some(1_796_594_000));
         let killed = &tree.projects[0].agents[1];
         assert_eq!(killed.dead, Some(Death::Signal("kill".into())));
         let zsh = &tree.projects[0].agents[2];
@@ -256,6 +263,8 @@ mod tests {
             project: String::new(),
             agent: String::new(),
             status: None,
+            kind: None,
+            status_since: None,
         });
         assert!(
             !sidebar_is_alone(&panes, "%1"),

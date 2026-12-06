@@ -6,12 +6,13 @@ use std::fs;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 
 use crate::agents::{Agent, Tree, unique_name};
 use crate::config::{Launcher, Project, Projects, load_launchers, validate_name};
-use crate::tmux::{Pane, Role, Server, Status};
+use crate::tmux::{Kind, Pane, Role, Server, Status};
 
 pub const SESSION: &str = "proper";
 pub const HOME_WINDOW: &str = "home";
@@ -30,6 +31,8 @@ const CHANGE_HOOKS: &[&str] = &[
     "pane-died",
     "pane-exited",
     "window-pane-changed",
+    // Leaving copy mode is how a selection gets copied.
+    "pane-mode-changed",
 ];
 const SHIPPED_CONF: &str = include_str!("../tmux.conf");
 
@@ -50,6 +53,38 @@ pub fn conf_text(home: Option<&Path>) -> String {
     }
     conf.push_str(SHIPPED_CONF);
     conf.push_str(&format!("set -g main-pane-width {SIDEBAR_WIDTH}\n"));
+    // The top border of every pane names what the pane holds; an agent's also carries,
+    // at its right end, what the agent last reported or that it died.
+    let when = |condition: &str, then: &str, otherwise: &str| {
+        format!("#{{?{condition},{then},{otherwise}}}")
+    };
+    let is = |option: &str, value: &str| format!("#{{==:#{{{option}}},{value}}}");
+    let reported: String = [
+        (Status::Working, "#[fg=green]● "),
+        (Status::Waiting, "#[fg=yellow]◌ "),
+        (Status::Attention, "#[fg=red#,bold]! "),
+    ]
+    .map(|(status, mark)| when(&is("@proper_status", status.as_str()), mark, ""))
+    .concat();
+    let agent = format!(
+        "#[fg=#{{?pane_active,colour255,colour246}}] #{{@proper_agent}} \
+         #[fg=colour242]#{{@proper_project}} #[align=right]{}",
+        when("pane_dead", "#[fg=red]✗ ", &reported)
+    );
+    let hint = when(
+        &is("@proper_role", Role::Hint.as_str()),
+        "#[fg=colour242] proper ",
+        "",
+    );
+    let sidebar = when(
+        &is("@proper_role", Role::Sidebar.as_str()),
+        "#[fg=colour242] agents ",
+        &hint,
+    );
+    conf.push_str(&format!(
+        "set -g pane-border-status top\nset -g pane-border-format '{}'\n",
+        when(&is("@proper_role", Role::Agent.as_str()), &agent, &sidebar)
+    ));
     for hook in CHANGE_HOOKS {
         conf.push_str(&format!(
             "set-hook -g {hook} 'wait-for -S {CHANGE_CHANNEL}'\n"
@@ -264,28 +299,18 @@ impl Workspace {
             .split_once('\t')
             .context("new-window printed no ids")?;
 
-        self.server.run(&self.server.argv([
-            "set-option",
-            "-p",
-            "-t",
-            pane_id,
-            "@proper_role",
-            Role::Agent.as_str(),
-            ";",
-            "set-option",
-            "-p",
-            "-t",
-            pane_id,
-            "@proper_project",
-            &project.name,
-            ";",
-            "set-option",
-            "-p",
-            "-t",
-            pane_id,
-            "@proper_agent",
-            &name,
-        ]))?;
+        let kind = Kind::of(program);
+        let options = [
+            ("@proper_role", Role::Agent.as_str()),
+            ("@proper_project", project.name.as_str()),
+            ("@proper_agent", name.as_str()),
+        ]
+        .into_iter()
+        .chain(kind.map(|kind| ("@proper_kind", kind.as_str())))
+        .map(|(option, value)| vec!["set-option", "-p", "-t", pane_id, option, value])
+        .collect::<Vec<_>>()
+        .join(&";");
+        self.server.run(&self.server.argv(options))?;
         self.add_sidebar(pane_id)?;
 
         Ok(Agent {
@@ -297,6 +322,8 @@ impl Workspace {
             dead: None,
             command: program.clone(),
             status: None,
+            kind,
+            status_since: None,
         })
     }
 
@@ -338,15 +365,21 @@ impl Workspace {
         Ok(())
     }
 
-    /// Records what an agent reported about itself and wakes the sidebars.
+    /// Records what an agent reported about itself and wakes the sidebars. The status is
+    /// dated only when it differs from the one the pane already has.
     pub fn set_status(&self, pane_id: &str, status: Status) -> Result<()> {
+        let status = status.as_str();
+        let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
         self.server.run(&self.server.argv([
-            "set-option",
-            "-p",
+            "if-shell",
+            "-F",
             "-t",
             pane_id,
-            "@proper_status",
-            status.as_str(),
+            &format!("#{{!=:#{{@proper_status}},{status}}}"),
+            &format!(
+                "set-option -p -t {pane_id} @proper_status {status} ; \
+                 set-option -p -t {pane_id} @proper_status_since {now}"
+            ),
         ]))?;
         self.signal_change()
     }
@@ -467,6 +500,7 @@ mod tests {
             "pane-died",
             "pane-exited",
             "window-pane-changed",
+            "pane-mode-changed",
         ] {
             let line = format!("set-hook -g {hook} 'wait-for -S {CHANGE_CHANNEL}'");
             assert!(conf.contains(&line), "missing {line} in\n{conf}");

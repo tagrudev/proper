@@ -11,9 +11,9 @@ pub const PANE_FORMAT: &str = concat!(
     "#{pane_id}\t#{window_id}\t#{window_name}\t#{window_active}\t#{pane_active}\t",
     "#{pane_dead}\t#{pane_dead_status}\t#{pane_dead_signal}\t#{pane_current_command}\t#{pane_current_path}\t",
     "#{pane_width}\t#{pane_index}\t#{@proper_role}\t#{@proper_project}\t#{@proper_agent}\t",
-    "#{@proper_status}"
+    "#{@proper_status}\t#{@proper_kind}\t#{@proper_status_since}"
 );
-pub const FIELD_COUNT: usize = 16;
+pub const FIELD_COUNT: usize = 18;
 
 /// What an agent last reported about itself through `proper status`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,6 +86,40 @@ impl Role {
     }
 }
 
+/// The sort of program an agent was started as, when proper knows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Claude,
+    Shell,
+}
+
+impl Kind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Kind::Claude => "claude",
+            Kind::Shell => "shell",
+        }
+    }
+
+    fn parse(value: &str) -> Result<Option<Kind>> {
+        match value {
+            "" => Ok(None),
+            "claude" => Ok(Some(Kind::Claude)),
+            "shell" => Ok(Some(Kind::Shell)),
+            other => bail!("unknown @proper_kind {other:?}"),
+        }
+    }
+
+    /// Goes by the program's file name.
+    pub fn of(program: &str) -> Option<Kind> {
+        match std::path::Path::new(program).file_name()?.to_str()? {
+            "claude" => Some(Kind::Claude),
+            "sh" | "bash" | "zsh" | "fish" | "dash" | "ksh" => Some(Kind::Shell),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pane {
     pub id: String,
@@ -102,6 +136,9 @@ pub struct Pane {
     pub project: String,
     pub agent: String,
     pub status: Option<Status>,
+    pub kind: Option<Kind>,
+    /// When the agent took on its status, in seconds since the Unix epoch.
+    pub status_since: Option<u64>,
 }
 
 pub fn parse_panes(listing: &str) -> Result<Vec<Pane>> {
@@ -146,6 +183,15 @@ fn parse_pane(line: &str) -> Result<Pane> {
         project: fields[13].to_string(),
         agent: fields[14].to_string(),
         status: Status::parse(fields[15])?,
+        kind: Kind::parse(fields[16])?,
+        status_since: match fields[17] {
+            "" => None,
+            seconds => Some(
+                seconds
+                    .parse()
+                    .with_context(|| format!("@proper_status_since in {line:?}"))?,
+            ),
+        },
     })
 }
 
@@ -224,6 +270,16 @@ impl Server {
     pub fn list_panes(&self) -> Result<Vec<Pane>> {
         parse_panes(&self.run(&self.argv_list_panes())?)
     }
+
+    /// The name of the paste buffer filled last, if the server holds any.
+    pub fn newest_buffer(&self) -> Result<Option<String>> {
+        let names = self.run(&self.argv(["list-buffers", "-F", "#{buffer_name}"]))?;
+        Ok(names.lines().next().map(str::to_string))
+    }
+
+    pub fn buffer_text(&self, name: &str) -> Result<String> {
+        self.run(&self.argv(["show-buffer", "-b", name]))
+    }
 }
 
 #[cfg(test)]
@@ -289,6 +345,34 @@ mod tests {
     }
 
     #[test]
+    fn parses_the_kind_of_program_an_agent_was_started_as() {
+        let panes = parse_panes(FIXTURE).unwrap();
+        assert_eq!(panes[2].kind, Some(Kind::Claude));
+        assert_eq!(panes[3].kind, Some(Kind::Shell));
+        assert_eq!(panes[4].kind, None);
+    }
+
+    #[test]
+    fn a_program_is_claude_a_shell_or_neither() {
+        assert_eq!(Kind::of("claude"), Some(Kind::Claude));
+        assert_eq!(Kind::of("/opt/homebrew/bin/claude"), Some(Kind::Claude));
+        for shell in ["sh", "/bin/zsh", "/bin/bash", "/opt/homebrew/bin/fish"] {
+            assert_eq!(Kind::of(shell), Some(Kind::Shell), "{shell}");
+        }
+        assert_eq!(Kind::of("sleep"), None);
+        assert_eq!(Kind::of("/usr/local/bin/claude-wrapper"), None);
+    }
+
+    #[test]
+    fn parses_when_an_agent_took_on_its_status() {
+        let panes = parse_panes(FIXTURE).unwrap();
+        assert_eq!(panes[2].status_since, Some(1_796_594_000));
+        assert_eq!(panes[3].status_since, None);
+        let line = "%1\t@0\thome\t1\t0\t0\t\t\tsleep\t/x\t30\t0\tagent\tp\ta\t\t\tsoon\n";
+        assert!(parse_panes(line).is_err());
+    }
+
+    #[test]
     fn parses_a_pane_killed_by_a_signal() {
         let panes = parse_panes(FIXTURE).unwrap();
         let killed = &panes[4];
@@ -300,7 +384,7 @@ mod tests {
 
     #[test]
     fn rejects_a_dead_pane_with_neither_status_nor_signal() {
-        let line = "%1\t@0\thome\t1\t0\t1\t\t\tsleep\t/x\t30\t0\tagent\tp\ta\t\n";
+        let line = "%1\t@0\thome\t1\t0\t1\t\t\tsleep\t/x\t30\t0\tagent\tp\ta\t\t\t\n";
         assert!(parse_panes(line).is_err());
     }
 
@@ -317,7 +401,7 @@ mod tests {
 
     #[test]
     fn rejects_an_unknown_role() {
-        let line = "%1\t@0\thome\t1\t0\t0\t\t\tsleep\t/x\t30\t0\tbogus\t\t\t\n";
+        let line = "%1\t@0\thome\t1\t0\t0\t\t\tsleep\t/x\t30\t0\tbogus\t\t\t\t\t\n";
         assert!(parse_panes(line).is_err());
     }
 

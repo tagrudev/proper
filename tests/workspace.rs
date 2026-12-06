@@ -1,6 +1,6 @@
 mod support;
 
-use support::{TestServer, marks_on_screen, wait_until};
+use support::{TestServer, marks_on_screen, shows_state, wait_until};
 
 #[test]
 fn a_fresh_server_lists_its_single_pane() {
@@ -251,7 +251,7 @@ mod agents {
     use super::*;
     use proper::agents::Tree;
     use proper::config::{Project, Projects};
-    use proper::tmux::{Death, Role};
+    use proper::tmux::{Death, Kind, Role};
     use proper::workspace::{SIDEBAR_WIDTH, Workspace};
 
     fn up(t: &TestServer) -> (Workspace, tempfile::TempDir, Project) {
@@ -360,6 +360,25 @@ mod agents {
     }
 
     #[test]
+    fn an_agent_pane_remembers_the_kind_of_program_it_was_started_as() {
+        let t = TestServer::start();
+        let (ws, _config, project) = up(&t);
+        let shell = ws
+            .new_agent(&project, None, &cmd(&["/bin/sh", "-c", "sleep 1000"]))
+            .unwrap();
+        let other = ws
+            .new_agent(&project, None, &cmd(&["sleep", "1000"]))
+            .unwrap();
+        assert_eq!(shell.kind, Some(Kind::Shell));
+        assert_eq!(other.kind, None);
+
+        let panes = t.server.list_panes().unwrap();
+        let kind_of = |id: &str| panes.iter().find(|p| p.id == id).unwrap().kind;
+        assert_eq!(kind_of(&shell.pane_id), Some(Kind::Shell));
+        assert_eq!(kind_of(&other.pane_id), None);
+    }
+
+    #[test]
     fn kill_removes_the_window_and_its_sidebar() {
         let t = TestServer::start();
         let (ws, _config, project) = up(&t);
@@ -423,17 +442,17 @@ mod sidebar_screen {
             .unwrap();
 
         assert!(
-            wait_until(|| screen(&t, &home_sidebar.id).contains("● sleep")),
+            wait_until(|| screen(&t, &home_sidebar.id).contains("▪ sleep")),
             "{}",
             screen(&t, &home_sidebar.id)
         );
         assert!(
-            wait_until(|| marks_on_screen(&screen(&t, &agent_sidebar.id), "● sleep")),
+            wait_until(|| marks_on_screen(&screen(&t, &agent_sidebar.id), "▪ sleep")),
             "{}",
             screen(&t, &agent_sidebar.id)
         );
         assert!(
-            screen(&t, &home_sidebar.id).contains("◂"),
+            screen(&t, &home_sidebar.id).contains("▎"),
             "every sidebar marks the window the session shows"
         );
 
@@ -441,11 +460,11 @@ mod sidebar_screen {
             .run(&t.server.argv(["select-window", "-t", "proper:home"]))
             .unwrap();
         assert!(
-            wait_until(|| !screen(&t, &home_sidebar.id).contains("◂")),
+            wait_until(|| !screen(&t, &home_sidebar.id).contains("▎")),
             "{}",
             screen(&t, &home_sidebar.id)
         );
-        assert!(wait_until(|| !screen(&t, &agent_sidebar.id).contains("◂")));
+        assert!(wait_until(|| !screen(&t, &agent_sidebar.id).contains("▎")));
     }
 }
 
@@ -533,7 +552,7 @@ mod sidebar_keys {
             .server
             .run(&t.server.argv(["capture-pane", "-p", "-t", &sidebar.id]))
             .unwrap()
-            .contains("● sleep")));
+            .contains("▪ sleep")));
 
         keys(&t, &sidebar.id, &["j", "Enter"]);
 
@@ -591,7 +610,7 @@ mod sidebar_keys {
             .server
             .run(&t.server.argv(["capture-pane", "-p", "-t", &sidebar.id]))
             .unwrap()
-            .contains(" project\n └ ● sleep")));
+            .contains(" project\n ▪ sleep")));
 
         keys(&t, &sidebar.id, &["s"]);
 
@@ -644,7 +663,7 @@ mod sidebar_keys {
             .server
             .run(&t.server.argv(["capture-pane", "-p", "-t", &sidebar.id]))
             .unwrap()
-            .contains(" project\n └ ● sleep")));
+            .contains(" project\n ▪ sleep")));
 
         keys(&t, &sidebar.id, &["a"]);
 
@@ -705,7 +724,7 @@ mod sidebar_keys {
                 .unwrap()
         };
         assert!(
-            wait_until(|| screen().contains(" project\n └ ● sleep")),
+            wait_until(|| screen().contains(" project\n ▪ sleep")),
             "{}",
             screen()
         );
@@ -837,7 +856,9 @@ mod dead_agents {
                 .unwrap()
         };
         assert!(
-            wait_until(|| screen().contains("✗ crash") && marks_on_screen(&screen(), "● sleep")),
+            wait_until(
+                || shows_state(&screen(), "crash", "✗") && marks_on_screen(&screen(), "▪ sleep")
+            ),
             "{}",
             screen()
         );
@@ -1096,7 +1117,7 @@ mod sidebar_mouse_and_speed {
                 .unwrap()
         };
         let cursor_background = "48;5;237";
-        assert!(wait_until(|| screen(&t, &sidebar.id).contains("● sleep")));
+        assert!(wait_until(|| screen(&t, &sidebar.id).contains("▪ sleep")));
         assert!(!styled().contains(cursor_background), "{}", styled());
 
         // let the one second fallback timer pass so it cannot be what refreshes the screen
@@ -1138,7 +1159,7 @@ mod sidebar_mouse_and_speed {
             .iter()
             .find(|p| p.window_name == "home" && p.role == Some(Role::Sidebar))
             .unwrap();
-        assert!(wait_until(|| screen(&t, &sidebar.id).contains("● sleep")));
+        assert!(wait_until(|| screen(&t, &sidebar.id).contains("▪ sleep")));
 
         // SGR mouse report: left button press and release on column 5, row 2 (the agent row, 1-based).
         t.server
@@ -1181,16 +1202,21 @@ mod sidebar_mouse_and_speed {
             .iter()
             .find(|p| p.window_name == "home" && p.role == Some(Role::Sidebar))
             .unwrap();
-        assert!(wait_until(
-            || screen(&t, &home_sidebar.id).contains("✗ crash")
-        ));
+        assert!(wait_until(|| shows_state(
+            &screen(&t, &home_sidebar.id),
+            "crash",
+            "✗"
+        )));
         std::thread::sleep(Duration::from_millis(1100));
 
         ws.respawn(&agent.pane_id).unwrap();
 
         assert!(
-            within(Duration::from_millis(400), || screen(&t, &home_sidebar.id)
-                .contains("● crash")),
+            within(Duration::from_millis(400), || shows_state(
+                &screen(&t, &home_sidebar.id),
+                "crash",
+                "●"
+            )),
             "{}",
             screen(&t, &home_sidebar.id)
         );
@@ -1209,7 +1235,7 @@ mod sidebar_mouse_and_speed {
             .unwrap();
         assert!(wait_until(|| marks_on_screen(
             &screen(&t, &home_sidebar.id),
-            "● sleep"
+            "▪ sleep"
         )));
         // let the one second fallback timer pass so it cannot be what refreshes the screen
         std::thread::sleep(Duration::from_millis(1100));
@@ -1220,7 +1246,7 @@ mod sidebar_mouse_and_speed {
 
         assert!(
             within(Duration::from_millis(400), || !screen(&t, &home_sidebar.id)
-                .contains("◂")),
+                .contains("▎")),
             "{}",
             screen(&t, &home_sidebar.id)
         );
@@ -1407,6 +1433,116 @@ mod status {
     }
 
     #[test]
+    fn every_pane_is_titled_on_its_top_border_by_what_it_holds() {
+        let t = TestServer::start();
+        let (ws, _config, project) = up(&t);
+        let agent = ws
+            .new_agent(&project, None, &["sleep".to_string(), "1000".to_string()])
+            .unwrap();
+        let title = |pane: &str| {
+            t.server
+                .run(&t.server.argv([
+                    "display-message",
+                    "-p",
+                    "-t",
+                    pane,
+                    "#{E:pane-border-format}",
+                ]))
+                .unwrap()
+        };
+        let option = |name: &str| {
+            t.server
+                .run(&t.server.argv(["show-options", "-gv", name]))
+                .unwrap()
+        };
+        assert_eq!(option("pane-border-status").trim(), "top");
+
+        let panes = t.server.list_panes().unwrap();
+        let pane_with = |role| panes.iter().find(|p| p.role == Some(role)).unwrap();
+        assert!(title(&pane_with(Role::Sidebar).id).contains(" agents "));
+        assert!(title(&pane_with(Role::Hint).id).contains(" proper "));
+
+        let untold = title(&agent.pane_id);
+        assert!(untold.contains(" sleep "), "{untold}");
+        assert!(untold.contains("project "), "{untold}");
+        for mark in ["●", "◌", "!", "✗"] {
+            assert!(!untold.contains(mark), "{untold}");
+        }
+
+        for (status, mark) in [
+            (Status::Working, "● "),
+            (Status::Waiting, "◌ "),
+            (Status::Attention, "! "),
+        ] {
+            ws.set_status(&agent.pane_id, status).unwrap();
+            let told = title(&agent.pane_id);
+            assert!(told.contains(mark), "{status:?}: {told}");
+        }
+    }
+
+    #[test]
+    fn a_crashed_agent_is_marked_dead_on_its_top_border() {
+        let t = TestServer::start();
+        let (ws, _config, project) = up(&t);
+        let agent = ws
+            .new_agent(
+                &project,
+                Some("crash"),
+                &["sh".to_string(), "-c".to_string(), "exit 3".to_string()],
+            )
+            .unwrap();
+        let title = || {
+            t.server
+                .run(&t.server.argv([
+                    "display-message",
+                    "-p",
+                    "-t",
+                    &agent.pane_id,
+                    "#{E:pane-border-format}",
+                ]))
+                .unwrap()
+        };
+        assert!(wait_until(|| title().contains("✗ ")), "{}", title());
+    }
+
+    #[test]
+    fn a_status_is_dated_from_when_it_changed_not_from_when_it_was_last_reported() {
+        let t = TestServer::start();
+        let (ws, _config, project) = up(&t);
+        let agent = ws
+            .new_agent(&project, None, &["sleep".to_string(), "1000".to_string()])
+            .unwrap();
+        let since = || {
+            t.server
+                .list_panes()
+                .unwrap()
+                .into_iter()
+                .find(|p| p.id == agent.pane_id)
+                .unwrap()
+                .status_since
+        };
+        let now = || {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs()
+        };
+        assert_eq!(since(), None);
+
+        let before = now();
+        ws.set_status(&agent.pane_id, Status::Working).unwrap();
+        let first = since().unwrap();
+        assert!((before..=now()).contains(&first), "{first}");
+
+        std::thread::sleep(Duration::from_millis(1100));
+        ws.set_status(&agent.pane_id, Status::Working).unwrap();
+        assert_eq!(since(), Some(first), "reported again, still working");
+
+        ws.set_status(&agent.pane_id, Status::Waiting).unwrap();
+        assert!(since().unwrap() > first);
+    }
+
+    #[test]
     fn set_status_marks_the_pane_and_sidebars_show_it_quickly() {
         let t = TestServer::start();
         let (ws, _config, project) = up(&t);
@@ -1418,14 +1554,14 @@ mod status {
             .iter()
             .find(|p| p.window_id == agent.window_id && p.role == Some(Role::Sidebar))
             .unwrap();
-        assert!(wait_until(|| screen(&t, &sidebar.id).contains("● sleep")));
+        assert!(wait_until(|| screen(&t, &sidebar.id).contains("▪ sleep")));
         std::thread::sleep(Duration::from_millis(1100));
 
         ws.set_status(&agent.pane_id, Status::Attention).unwrap();
 
         let started = Instant::now();
         assert!(
-            wait_until(|| screen(&t, &sidebar.id).contains("! sleep")),
+            wait_until(|| shows_state(&screen(&t, &sidebar.id), "sleep", "!")),
             "{}",
             screen(&t, &sidebar.id)
         );
@@ -1442,5 +1578,115 @@ mod status {
             .find(|p| p.id == agent.pane_id)
             .unwrap();
         assert_eq!(pane.status, Some(Status::Attention));
+    }
+}
+
+mod copying {
+    use super::*;
+    use proper::config::{Project, Projects};
+    use proper::tmux::Role;
+    use proper::workspace::Workspace;
+    use std::time::{Duration, Instant};
+
+    fn up(t: &TestServer) -> (Workspace, tempfile::TempDir, Project) {
+        let config = tempfile::tempdir().unwrap();
+        let path = config.path().join("project");
+        std::fs::create_dir(&path).unwrap();
+        let mut projects = Projects::default();
+        let project = projects.add("project", &path).unwrap().clone();
+        projects.save(config.path()).unwrap();
+        let ws = Workspace::new(
+            t.server.clone(),
+            config.path().to_path_buf(),
+            env!("CARGO_BIN_EXE_proper").into(),
+        );
+        ws.bootstrap(None).unwrap();
+        (ws, config, project)
+    }
+
+    fn screen(t: &TestServer, pane: &str) -> String {
+        t.server
+            .run(&t.server.argv(["capture-pane", "-p", "-t", pane]))
+            .unwrap()
+    }
+
+    #[test]
+    fn the_newest_buffer_is_the_one_copied_last() {
+        let t = TestServer::start();
+        let (_ws, _config, _project) = up(&t);
+        assert_eq!(t.server.newest_buffer().unwrap(), None);
+
+        t.server
+            .run(&t.server.argv(["set-buffer", "first"]))
+            .unwrap();
+        let first = t.server.newest_buffer().unwrap().unwrap();
+        t.server
+            .run(&t.server.argv(["set-buffer", "one\ntwo\nthree"]))
+            .unwrap();
+        let second = t.server.newest_buffer().unwrap().unwrap();
+
+        assert_ne!(first, second);
+        assert_eq!(t.server.buffer_text(&first).unwrap(), "first");
+        assert_eq!(t.server.buffer_text(&second).unwrap(), "one\ntwo\nthree");
+    }
+
+    #[test]
+    fn a_selection_copied_in_an_agent_pane_flashes_in_the_sidebar_footer() {
+        let t = TestServer::start();
+        let (ws, _config, project) = up(&t);
+        let agent = ws
+            .new_agent(
+                &project,
+                Some("lines"),
+                &[
+                    "sh".to_string(),
+                    "-c".to_string(),
+                    "echo one; echo two; sleep 1000".to_string(),
+                ],
+            )
+            .unwrap();
+        let panes = t.server.list_panes().unwrap();
+        let sidebar = panes
+            .iter()
+            .find(|p| p.window_id == agent.window_id && p.role == Some(Role::Sidebar))
+            .unwrap();
+        assert!(wait_until(|| screen(&t, &agent.pane_id).contains("two")));
+        assert!(wait_until(|| screen(&t, &sidebar.id).contains("lines")));
+        // let the one second fallback timer pass so it cannot be what refreshes the screen
+        std::thread::sleep(Duration::from_millis(1100));
+
+        let copy_mode = |command: &str| {
+            t.server
+                .run(
+                    &t.server
+                        .argv(["send-keys", "-t", &agent.pane_id, "-X", command]),
+                )
+                .unwrap()
+        };
+        t.server
+            .run(&t.server.argv(["copy-mode", "-t", &agent.pane_id]))
+            .unwrap();
+        copy_mode("history-top");
+        copy_mode("begin-selection");
+        copy_mode("cursor-down");
+        copy_mode("end-of-line");
+        let started = Instant::now();
+        copy_mode("copy-pipe-and-cancel");
+
+        assert!(
+            wait_until(|| screen(&t, &sidebar.id).contains(" copied 2 lines")),
+            "{}",
+            screen(&t, &sidebar.id)
+        );
+        assert!(
+            started.elapsed() < Duration::from_millis(400),
+            "took {:?}",
+            started.elapsed()
+        );
+        assert!(
+            wait_until(|| screen(&t, &sidebar.id).contains("? help")),
+            "the flash gives the footer back: {}",
+            screen(&t, &sidebar.id)
+        );
     }
 }

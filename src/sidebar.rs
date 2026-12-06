@@ -1,6 +1,7 @@
 //! Pure sidebar state: keys and snapshots go in, commands for tmux come out.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 
@@ -47,6 +48,11 @@ pub enum Input {
     Snapshot(Tree),
     /// Whether the sidebar is the pane that takes keys in its window.
     Focus(bool),
+    /// Text landed in a tmux paste buffer; `at` is how long the sidebar had been running.
+    Copied {
+        lines: usize,
+        at: Duration,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,6 +85,13 @@ pub enum Command {
     Quit,
 }
 
+/// The last copy the sidebar saw: how much text, and when on the sidebar's own clock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Copied {
+    pub lines: usize,
+    pub at: Duration,
+}
+
 #[derive(Debug, Clone)]
 pub struct State {
     rows: Vec<Row>,
@@ -96,6 +109,7 @@ pub struct State {
     worktree_project: Option<ProjectRow>,
     worktree_name: String,
     launchers: Vec<Launcher>,
+    copied: Option<Copied>,
 }
 
 impl State {
@@ -117,6 +131,7 @@ impl State {
             worktree_project: None,
             worktree_name: String::new(),
             launchers: Vec::new(),
+            copied: None,
         }
     }
 
@@ -142,6 +157,10 @@ impl State {
 
     pub fn error(&self) -> Option<&str> {
         self.error.as_deref()
+    }
+
+    pub fn copied(&self) -> Option<Copied> {
+        self.copied
     }
 
     pub fn in_tmux(&self) -> bool {
@@ -306,6 +325,13 @@ pub fn reduce(state: State, input: Input) -> (State, Option<Command>) {
             (state.picked(0), None)
         }
         Input::Focus(focused) => (State { focused, ..state }, None),
+        Input::Copied { lines, at } => (
+            State {
+                copied: Some(Copied { lines, at }),
+                ..state
+            },
+            None,
+        ),
         Input::Key(key) => {
             let state = State {
                 error: None,
@@ -601,6 +627,8 @@ mod tests {
                         dead: None,
                         command: "claude".into(),
                         status: None,
+                        kind: None,
+                        status_since: None,
                     }],
                 })
                 .collect(),
@@ -733,6 +761,8 @@ mod agent_tests {
             dead: None,
             command: "node".into(),
             status: None,
+            kind: None,
+            status_since: None,
         }
     }
 
@@ -1316,6 +1346,8 @@ mod finder_tests {
                 dead: None,
                 command: "claude".into(),
                 status: None,
+                kind: None,
+                status_since: None,
             }],
             ..entry(name, true)
         };
@@ -1385,6 +1417,8 @@ mod worktree_tests {
                         dead: None,
                         command: "claude".into(),
                         status: None,
+                        kind: None,
+                        status_since: None,
                     }],
                 ),
                 entry("znaiko", vec![]),

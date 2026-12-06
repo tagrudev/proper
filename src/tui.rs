@@ -4,7 +4,7 @@
 use std::io::stdout;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Result, bail};
 use ratatui::crossterm::event::{
@@ -52,8 +52,10 @@ impl Sidebar {
         let mut state = self.with_launchers(state);
         let started = Instant::now();
         let mut refreshed = started;
+        let mut newest_buffer = self.newest_buffer();
         loop {
-            terminal.draw(|frame| render(frame, &state, started.elapsed()))?;
+            let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+            terminal.draw(|frame| render(frame, &state, started.elapsed(), now))?;
             let mut refresh_now = refreshed.elapsed() >= REFRESH || changed.take();
             if event::poll(POLL)? {
                 let input = match event::read()? {
@@ -94,8 +96,26 @@ impl Sidebar {
                     Err(err) => state.with_error(err.root_cause().to_string()),
                 };
                 refreshed = Instant::now();
+                let newest = self.newest_buffer();
+                if newest != newest_buffer
+                    && let Some(name) = &newest
+                    && let Ok(text) = self.workspace.server().buffer_text(name)
+                {
+                    let copied = Input::Copied {
+                        lines: text.lines().count(),
+                        at: started.elapsed(),
+                    };
+                    state = reduce(state, copied).0;
+                }
+                newest_buffer = newest;
             }
         }
+    }
+
+    /// Nothing outside tmux, where there is no server to hold buffers.
+    fn newest_buffer(&self) -> Option<String> {
+        self.own_pane.as_ref()?;
+        self.workspace.server().newest_buffer().ok().flatten()
     }
 
     /// Re-reads `launchers.toml` so an edit reaches a running sidebar; a broken file
