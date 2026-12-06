@@ -1,6 +1,6 @@
 mod support;
 
-use support::{TestServer, marks_on_screen, wait_until};
+use support::{TestServer, marks_on_screen, shows_state, wait_until};
 
 #[test]
 fn a_fresh_server_lists_its_single_pane() {
@@ -251,7 +251,7 @@ mod agents {
     use super::*;
     use proper::agents::Tree;
     use proper::config::{Project, Projects};
-    use proper::tmux::{Death, Role};
+    use proper::tmux::{Death, Kind, Role};
     use proper::workspace::{SIDEBAR_WIDTH, Workspace};
 
     fn up(t: &TestServer) -> (Workspace, tempfile::TempDir, Project) {
@@ -360,6 +360,25 @@ mod agents {
     }
 
     #[test]
+    fn an_agent_pane_remembers_the_kind_of_program_it_was_started_as() {
+        let t = TestServer::start();
+        let (ws, _config, project) = up(&t);
+        let shell = ws
+            .new_agent(&project, None, &cmd(&["/bin/sh", "-c", "sleep 1000"]))
+            .unwrap();
+        let other = ws
+            .new_agent(&project, None, &cmd(&["sleep", "1000"]))
+            .unwrap();
+        assert_eq!(shell.kind, Some(Kind::Shell));
+        assert_eq!(other.kind, None);
+
+        let panes = t.server.list_panes().unwrap();
+        let kind_of = |id: &str| panes.iter().find(|p| p.id == id).unwrap().kind;
+        assert_eq!(kind_of(&shell.pane_id), Some(Kind::Shell));
+        assert_eq!(kind_of(&other.pane_id), None);
+    }
+
+    #[test]
     fn kill_removes_the_window_and_its_sidebar() {
         let t = TestServer::start();
         let (ws, _config, project) = up(&t);
@@ -423,17 +442,17 @@ mod sidebar_screen {
             .unwrap();
 
         assert!(
-            wait_until(|| screen(&t, &home_sidebar.id).contains("● sleep")),
+            wait_until(|| screen(&t, &home_sidebar.id).contains("▪ sleep")),
             "{}",
             screen(&t, &home_sidebar.id)
         );
         assert!(
-            wait_until(|| marks_on_screen(&screen(&t, &agent_sidebar.id), "● sleep")),
+            wait_until(|| marks_on_screen(&screen(&t, &agent_sidebar.id), "▪ sleep")),
             "{}",
             screen(&t, &agent_sidebar.id)
         );
         assert!(
-            screen(&t, &home_sidebar.id).contains("◂"),
+            screen(&t, &home_sidebar.id).contains("▎"),
             "every sidebar marks the window the session shows"
         );
 
@@ -441,11 +460,11 @@ mod sidebar_screen {
             .run(&t.server.argv(["select-window", "-t", "proper:home"]))
             .unwrap();
         assert!(
-            wait_until(|| !screen(&t, &home_sidebar.id).contains("◂")),
+            wait_until(|| !screen(&t, &home_sidebar.id).contains("▎")),
             "{}",
             screen(&t, &home_sidebar.id)
         );
-        assert!(wait_until(|| !screen(&t, &agent_sidebar.id).contains("◂")));
+        assert!(wait_until(|| !screen(&t, &agent_sidebar.id).contains("▎")));
     }
 }
 
@@ -533,7 +552,7 @@ mod sidebar_keys {
             .server
             .run(&t.server.argv(["capture-pane", "-p", "-t", &sidebar.id]))
             .unwrap()
-            .contains("● sleep")));
+            .contains("▪ sleep")));
 
         keys(&t, &sidebar.id, &["j", "Enter"]);
 
@@ -591,7 +610,7 @@ mod sidebar_keys {
             .server
             .run(&t.server.argv(["capture-pane", "-p", "-t", &sidebar.id]))
             .unwrap()
-            .contains(" project\n └ ● sleep")));
+            .contains(" project\n ▪ sleep")));
 
         keys(&t, &sidebar.id, &["s"]);
 
@@ -644,7 +663,7 @@ mod sidebar_keys {
             .server
             .run(&t.server.argv(["capture-pane", "-p", "-t", &sidebar.id]))
             .unwrap()
-            .contains(" project\n └ ● sleep")));
+            .contains(" project\n ▪ sleep")));
 
         keys(&t, &sidebar.id, &["a"]);
 
@@ -705,7 +724,7 @@ mod sidebar_keys {
                 .unwrap()
         };
         assert!(
-            wait_until(|| screen().contains(" project\n └ ● sleep")),
+            wait_until(|| screen().contains(" project\n ▪ sleep")),
             "{}",
             screen()
         );
@@ -837,7 +856,9 @@ mod dead_agents {
                 .unwrap()
         };
         assert!(
-            wait_until(|| screen().contains("✗ crash") && marks_on_screen(&screen(), "● sleep")),
+            wait_until(
+                || shows_state(&screen(), "crash", "✗") && marks_on_screen(&screen(), "▪ sleep")
+            ),
             "{}",
             screen()
         );
@@ -1096,7 +1117,7 @@ mod sidebar_mouse_and_speed {
                 .unwrap()
         };
         let cursor_background = "48;5;237";
-        assert!(wait_until(|| screen(&t, &sidebar.id).contains("● sleep")));
+        assert!(wait_until(|| screen(&t, &sidebar.id).contains("▪ sleep")));
         assert!(!styled().contains(cursor_background), "{}", styled());
 
         // let the one second fallback timer pass so it cannot be what refreshes the screen
@@ -1138,7 +1159,7 @@ mod sidebar_mouse_and_speed {
             .iter()
             .find(|p| p.window_name == "home" && p.role == Some(Role::Sidebar))
             .unwrap();
-        assert!(wait_until(|| screen(&t, &sidebar.id).contains("● sleep")));
+        assert!(wait_until(|| screen(&t, &sidebar.id).contains("▪ sleep")));
 
         // SGR mouse report: left button press and release on column 5, row 2 (the agent row, 1-based).
         t.server
@@ -1181,16 +1202,21 @@ mod sidebar_mouse_and_speed {
             .iter()
             .find(|p| p.window_name == "home" && p.role == Some(Role::Sidebar))
             .unwrap();
-        assert!(wait_until(
-            || screen(&t, &home_sidebar.id).contains("✗ crash")
-        ));
+        assert!(wait_until(|| shows_state(
+            &screen(&t, &home_sidebar.id),
+            "crash",
+            "✗"
+        )));
         std::thread::sleep(Duration::from_millis(1100));
 
         ws.respawn(&agent.pane_id).unwrap();
 
         assert!(
-            within(Duration::from_millis(400), || screen(&t, &home_sidebar.id)
-                .contains("● crash")),
+            within(Duration::from_millis(400), || shows_state(
+                &screen(&t, &home_sidebar.id),
+                "crash",
+                "●"
+            )),
             "{}",
             screen(&t, &home_sidebar.id)
         );
@@ -1209,7 +1235,7 @@ mod sidebar_mouse_and_speed {
             .unwrap();
         assert!(wait_until(|| marks_on_screen(
             &screen(&t, &home_sidebar.id),
-            "● sleep"
+            "▪ sleep"
         )));
         // let the one second fallback timer pass so it cannot be what refreshes the screen
         std::thread::sleep(Duration::from_millis(1100));
@@ -1220,7 +1246,7 @@ mod sidebar_mouse_and_speed {
 
         assert!(
             within(Duration::from_millis(400), || !screen(&t, &home_sidebar.id)
-                .contains("◂")),
+                .contains("▎")),
             "{}",
             screen(&t, &home_sidebar.id)
         );
@@ -1491,14 +1517,14 @@ mod status {
             .iter()
             .find(|p| p.window_id == agent.window_id && p.role == Some(Role::Sidebar))
             .unwrap();
-        assert!(wait_until(|| screen(&t, &sidebar.id).contains("● sleep")));
+        assert!(wait_until(|| screen(&t, &sidebar.id).contains("▪ sleep")));
         std::thread::sleep(Duration::from_millis(1100));
 
         ws.set_status(&agent.pane_id, Status::Attention).unwrap();
 
         let started = Instant::now();
         assert!(
-            wait_until(|| screen(&t, &sidebar.id).contains("! sleep")),
+            wait_until(|| shows_state(&screen(&t, &sidebar.id), "sleep", "!")),
             "{}",
             screen(&t, &sidebar.id)
         );

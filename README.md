@@ -121,14 +121,18 @@ while the sidebar has focus and goes plain when the agent does. `M-Tab` needs
 your terminal to send Option as Meta (iTerm2: "Esc+", Terminal.app: "Use
 Option as Meta key", Ghostty: `macos-option-as-alt`).
 
-A project shows, in bold, only while it has agents. Agents hang under their
-project as `├ ● name command`; the command shows only when it differs from
-the name. A crashed agent reads `✗ name exit 3` (or `signal kill`) in red.
-Agents that report their state (see below) spin in green while working,
-show a yellow `◌` when they have finished and wait for you, and a red `!`
-when they need an answer or a permission. A blue `◂` at the right edge marks
-the agent whose window is on screen. A project shown dim with `*` has agents
-but is no longer in `projects.toml`.
+A project shows, as a dim heading, only while it has agents. Each agent under
+it is a row of `✻ name command ●`. The mark in front tells the program it was
+started as: an orange `✻` for claude, a cyan `$` for a shell and a dim `▪` for
+anything else. The command shows only when it differs from the name and there
+is room for it; a name too long for the row is cut with `…`. The state is
+always in the same column at the right: a dim `●` for an agent that has
+reported nothing, and a red `✗` after `exit 3` (or `signal kill`) for one that
+crashed. Agents that report their state (see below) spin in green while
+working, show a yellow `◌` when they have finished and wait for you, and a red
+`!` when they need an answer or a permission. The agent whose window is on
+screen has its name in bold behind a blue `▎`. A project shown with `*` has
+agents but is no longer in `projects.toml`.
 
 ## Sounds and agent state
 
@@ -157,13 +161,14 @@ profile.
 - Window `home` holds the sidebar and a hint pane; it anchors the session so
   killing every agent never kills the server.
 - Each agent window is named `project/agent`. Panes carry `@proper_role`,
-  `@proper_project` and `@proper_agent` options; that is the only state besides
-  `projects.toml` and the hand-written `launchers.toml` in `~/.config/proper`.
+  `@proper_project`, `@proper_agent` and `@proper_kind` options; that is the
+  only state besides `projects.toml` and the hand-written `launchers.toml` in
+  `~/.config/proper`.
 - Every sidebar re-reads `tmux list-panes -a` when a tmux hook signals a
   change (window switch, focus moving between panes, new or dead pane,
-  options set, copy mode entered or left) and once a second as a fallback, so all of them agree without
-  talking to each other. The hooks signal the `proper-changed` wait-for
-  channel; each sidebar blocks on it.
+  options set, copy mode entered or left) and once a second as a fallback,
+  so all of them agree without talking to each other. The hooks signal the
+  `proper-changed` wait-for channel; each sidebar blocks on it.
 - `proper` heals before attaching: a window that lost its sidebar gets one
   back, a crashed sidebar is respawned, a window left with only a sidebar is
   closed.

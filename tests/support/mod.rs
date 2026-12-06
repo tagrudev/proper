@@ -32,7 +32,14 @@ impl Drop for TestServer {
 pub fn marks_on_screen(screen: &str, row: &str) -> bool {
     screen
         .lines()
-        .any(|line| line.contains(row) && line.ends_with('◂'))
+        .any(|line| line.contains(row) && line.starts_with('▎'))
+}
+
+/// True when a captured sidebar ends the row of the agent called `name` with `state`.
+pub fn shows_state(screen: &str, name: &str, state: &str) -> bool {
+    screen
+        .lines()
+        .any(|line| line.contains(&format!(" {name} ")) && line.trim_end().ends_with(state))
 }
 
 /// Polls `condition` every 20ms for up to two seconds.

@@ -11,7 +11,7 @@ use anyhow::{Context, Result, bail};
 
 use crate::agents::{Agent, Tree, unique_name};
 use crate::config::{Launcher, Project, Projects, load_launchers, validate_name};
-use crate::tmux::{Pane, Role, Server, Status};
+use crate::tmux::{Kind, Pane, Role, Server, Status};
 
 pub const SESSION: &str = "proper";
 pub const HOME_WINDOW: &str = "home";
@@ -298,28 +298,18 @@ impl Workspace {
             .split_once('\t')
             .context("new-window printed no ids")?;
 
-        self.server.run(&self.server.argv([
-            "set-option",
-            "-p",
-            "-t",
-            pane_id,
-            "@proper_role",
-            Role::Agent.as_str(),
-            ";",
-            "set-option",
-            "-p",
-            "-t",
-            pane_id,
-            "@proper_project",
-            &project.name,
-            ";",
-            "set-option",
-            "-p",
-            "-t",
-            pane_id,
-            "@proper_agent",
-            &name,
-        ]))?;
+        let kind = Kind::of(program);
+        let options = [
+            ("@proper_role", Role::Agent.as_str()),
+            ("@proper_project", project.name.as_str()),
+            ("@proper_agent", name.as_str()),
+        ]
+        .into_iter()
+        .chain(kind.map(|kind| ("@proper_kind", kind.as_str())))
+        .map(|(option, value)| vec!["set-option", "-p", "-t", pane_id, option, value])
+        .collect::<Vec<_>>()
+        .join(&";");
+        self.server.run(&self.server.argv(options))?;
         self.add_sidebar(pane_id)?;
 
         Ok(Agent {
@@ -331,6 +321,7 @@ impl Workspace {
             dead: None,
             command: program.clone(),
             status: None,
+            kind,
         })
     }
 
