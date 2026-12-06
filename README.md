@@ -39,8 +39,13 @@ everything down for real: `tmux -L proper kill-server`.
 
 Your `~/.tmux.conf` (and `~/.config/tmux/tmux.conf`) are sourced first, so your
 prefix and bindings work. proper then turns the status bar off, enables the
-mouse, keeps crashed panes around, draws every pane border in the same grey
-and pins the sidebar at 30 columns.
+mouse, keeps crashed panes around, draws every pane border in the same grey,
+titles each pane on its top border and pins the sidebar at 30 columns.
+
+The title of an agent pane reads `── claude project ────── ● ──`: the agent,
+its project and, at the right end, what the agent last reported (green `●`
+working, yellow `◌` waiting, red `!` attention) or a red `✗` once it has died.
+The name is brighter in the pane that takes your keys.
 
 An agent that exits cleanly closes its window. One that crashes or is killed
 stays as a dead pane so you can read what happened (`prefix [` scrolls back)

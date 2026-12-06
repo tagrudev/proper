@@ -52,6 +52,38 @@ pub fn conf_text(home: Option<&Path>) -> String {
     }
     conf.push_str(SHIPPED_CONF);
     conf.push_str(&format!("set -g main-pane-width {SIDEBAR_WIDTH}\n"));
+    // The top border of every pane names what the pane holds; an agent's also carries,
+    // at its right end, what the agent last reported or that it died.
+    let when = |condition: &str, then: &str, otherwise: &str| {
+        format!("#{{?{condition},{then},{otherwise}}}")
+    };
+    let is = |option: &str, value: &str| format!("#{{==:#{{{option}}},{value}}}");
+    let reported: String = [
+        (Status::Working, "#[fg=green]● "),
+        (Status::Waiting, "#[fg=yellow]◌ "),
+        (Status::Attention, "#[fg=red#,bold]! "),
+    ]
+    .map(|(status, mark)| when(&is("@proper_status", status.as_str()), mark, ""))
+    .concat();
+    let agent = format!(
+        "#[fg=#{{?pane_active,colour255,colour246}}] #{{@proper_agent}} \
+         #[fg=colour242]#{{@proper_project}} #[align=right]{}",
+        when("pane_dead", "#[fg=red]✗ ", &reported)
+    );
+    let hint = when(
+        &is("@proper_role", Role::Hint.as_str()),
+        "#[fg=colour242] proper ",
+        "",
+    );
+    let sidebar = when(
+        &is("@proper_role", Role::Sidebar.as_str()),
+        "#[fg=colour242] agents ",
+        &hint,
+    );
+    conf.push_str(&format!(
+        "set -g pane-border-status top\nset -g pane-border-format '{}'\n",
+        when(&is("@proper_role", Role::Agent.as_str()), &agent, &sidebar)
+    ));
     for hook in CHANGE_HOOKS {
         conf.push_str(&format!(
             "set-hook -g {hook} 'wait-for -S {CHANGE_CHANNEL}'\n"
