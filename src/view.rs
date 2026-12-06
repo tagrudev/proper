@@ -39,16 +39,17 @@ const HELP_REST: &[&str] = &[
 ];
 
 /// `elapsed` is how long the sidebar has been running; it turns the spinner of working agents
-/// and ends the footer's copy flash.
-pub fn render(frame: &mut Frame, state: &State, elapsed: Duration) {
+/// and ends the footer's copy flash. `now` is the time in seconds since the Unix epoch, which
+/// agents' ages are counted from.
+pub fn render(frame: &mut Frame, state: &State, elapsed: Duration, now: u64) {
     let [body, footer] =
         Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(frame.area());
 
-    frame.render_widget(Paragraph::new(body_lines(state, body, elapsed)), body);
+    frame.render_widget(Paragraph::new(body_lines(state, body, elapsed, now)), body);
     frame.render_widget(Paragraph::new(footer_line(state, elapsed)), footer);
 }
 
-fn body_lines(state: &State, area: Rect, elapsed: Duration) -> Vec<Line<'static>> {
+fn body_lines(state: &State, area: Rect, elapsed: Duration, now: u64) -> Vec<Line<'static>> {
     match state.mode() {
         Mode::Help => {
             let launchers = state
@@ -108,7 +109,7 @@ fn body_lines(state: &State, area: Rect, elapsed: Duration) -> Vec<Line<'static>
             rows.iter()
                 .enumerate()
                 .map(|(index, row)| {
-                    let line = row_line(row, area.width, elapsed);
+                    let line = row_line(row, area.width, elapsed, now);
                     if index == state.cursor() && state.focused() {
                         line.bg(CURSOR)
                     } else {
@@ -122,8 +123,9 @@ fn body_lines(state: &State, area: Rect, elapsed: Duration) -> Vec<Line<'static>
 
 /// Rows are padded to `width` so the cursor background spans the pane, and an agent's
 /// state sits in the same column on every row: a long name is cut short and the command
-/// gives way before the state does.
-fn row_line(row: &Row, width: u16, elapsed: Duration) -> Line<'static> {
+/// gives way before the state does. In front of the state goes how long a live agent has
+/// been in it, counted in the largest unit that fits: `<1m`, `5m`, `3h`, `12d`.
+fn row_line(row: &Row, width: u16, elapsed: Duration, now: u64) -> Line<'static> {
     let width = width as usize;
     match row {
         Row::Project(project) => {
@@ -157,7 +159,19 @@ fn row_line(row: &Row, width: u16, elapsed: Duration) -> Line<'static> {
                 (None, Some(Status::Attention)) => ("!".red().bold(), command),
                 (None, None) => ("●".dim(), command),
             };
-            let room = width.saturating_sub(bar.width() + kind.width() + 4);
+            let age = match (&agent.dead, agent.status, agent.status_since) {
+                (None, Some(_), Some(since)) => {
+                    let text = match now.saturating_sub(since) {
+                        seconds if seconds < 60 => "<1m".to_string(),
+                        seconds if seconds < 60 * 60 => format!("{}m", seconds / 60),
+                        seconds if seconds < 24 * 60 * 60 => format!("{}h", seconds / (60 * 60)),
+                        seconds => format!("{}d", seconds / (24 * 60 * 60)),
+                    };
+                    format!(" {text}").dim()
+                }
+                _ => Span::default(),
+            };
+            let room = width.saturating_sub(bar.width() + kind.width() + age.width() + 4);
             let name = if agent.name.chars().count() > room {
                 let kept: String = agent.name.chars().take(room.saturating_sub(1)).collect();
                 format!("{kept}…")
@@ -175,7 +189,7 @@ fn row_line(row: &Row, width: u16, elapsed: Duration) -> Line<'static> {
                 name.into()
             };
             let head = [bar, kind, " ".into(), name];
-            let tail = [detail, " ".into(), state, " ".into()];
+            let tail = [detail, age, " ".into(), state, " ".into()];
             let used: usize = head.iter().chain(&tail).map(Span::width).sum();
             let fill = Span::raw(" ".repeat(width.saturating_sub(used)));
             Line::from_iter(head.into_iter().chain([fill]).chain(tail))
@@ -255,6 +269,7 @@ mod tests {
                         command: "claude".into(),
                         status: None,
                         kind: None,
+                        status_since: None,
                     }],
                 })
                 .collect(),
@@ -264,7 +279,7 @@ mod tests {
     fn lines(state: &State) -> Vec<String> {
         let mut terminal = Terminal::new(TestBackend::new(30, 12)).unwrap();
         terminal
-            .draw(|frame| render(frame, state, Duration::ZERO))
+            .draw(|frame| render(frame, state, Duration::ZERO, 0))
             .unwrap();
         let buffer = terminal.backend().buffer().clone();
         (0..buffer.area.height)
@@ -304,7 +319,7 @@ mod tests {
         let (state, _) = reduce(state, j());
         let mut terminal = Terminal::new(TestBackend::new(30, 12)).unwrap();
         terminal
-            .draw(|frame| render(frame, &state, Duration::ZERO))
+            .draw(|frame| render(frame, &state, Duration::ZERO, 0))
             .unwrap();
         let buffer = terminal.backend().buffer();
         assert_eq!(buffer[(3, 2)].bg, CURSOR, "znaiko row");
@@ -319,7 +334,7 @@ mod tests {
         let (state, _) = reduce(state, Input::Focus(false));
         let mut terminal = Terminal::new(TestBackend::new(30, 12)).unwrap();
         terminal
-            .draw(|frame| render(frame, &state, Duration::ZERO))
+            .draw(|frame| render(frame, &state, Duration::ZERO, 0))
             .unwrap();
         assert_ne!(terminal.backend().buffer()[(3, 0)].bg, CURSOR);
     }
@@ -424,7 +439,7 @@ mod tests {
         );
         let mut terminal = Terminal::new(TestBackend::new(30, 12)).unwrap();
         terminal
-            .draw(|frame| render(frame, &state, Duration::ZERO))
+            .draw(|frame| render(frame, &state, Duration::ZERO, 0))
             .unwrap();
         let buffer = terminal.backend().buffer();
         assert_eq!(buffer[(3, 2)].bg, CURSOR, "znaiko row");
@@ -443,7 +458,7 @@ mod tests {
     fn footer(state: &State, elapsed: Duration) -> String {
         let mut terminal = Terminal::new(TestBackend::new(30, 12)).unwrap();
         terminal
-            .draw(|frame| render(frame, state, elapsed))
+            .draw(|frame| render(frame, state, elapsed, 0))
             .unwrap();
         let buffer = terminal.backend().buffer();
         (0..30)
@@ -535,13 +550,14 @@ mod agent_tests {
             command: "node".into(),
             status: None,
             kind: None,
+            status_since: None,
         }
     }
 
     fn buffer(state: &State, elapsed: Duration) -> Buffer {
         let mut terminal = Terminal::new(TestBackend::new(30, 8)).unwrap();
         terminal
-            .draw(|frame| render(frame, state, elapsed))
+            .draw(|frame| render(frame, state, elapsed, 0))
             .unwrap();
         terminal.backend().buffer().clone()
     }
@@ -612,6 +628,82 @@ mod agent_tests {
         assert!(buffer[(28, 4)].modifier.contains(Modifier::DIM), "no state");
         assert_eq!(buffer[(28, 5)].fg, Color::Red, "dead");
         assert_eq!(buffer[(24, 5)].fg, Color::Red, "exit status");
+    }
+
+    #[test]
+    fn an_agent_shows_how_long_it_has_been_in_its_state() {
+        let now = 10_000_000;
+        let since = |ago: u64| Agent {
+            status_since: Some(now - ago),
+            ..with(Some(Status::Waiting))
+        };
+        let state = one_project(vec![
+            since(0),
+            since(59),
+            since(60),
+            since(59 * 60 + 59),
+            since(60 * 60),
+            since(23 * 60 * 60),
+            since(24 * 60 * 60),
+            since(12 * 24 * 60 * 60),
+        ]);
+        let mut terminal = Terminal::new(TestBackend::new(30, 12)).unwrap();
+        terminal
+            .draw(|frame| render(frame, &state, Duration::ZERO, now))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let row = |y| -> String {
+            (0..30)
+                .map(|x| buffer[(x, y)].symbol().to_string())
+                .collect::<String>()
+                .trim_end()
+                .to_string()
+        };
+        assert_eq!(row(1), " ▪ claude          node <1m ◌");
+        assert_eq!(row(2), " ▪ claude          node <1m ◌");
+        assert_eq!(row(3), " ▪ claude           node 1m ◌");
+        assert_eq!(row(4), " ▪ claude          node 59m ◌");
+        assert_eq!(row(5), " ▪ claude           node 1h ◌");
+        assert_eq!(row(6), " ▪ claude          node 23h ◌");
+        assert_eq!(row(7), " ▪ claude           node 1d ◌");
+        assert_eq!(row(8), " ▪ claude          node 12d ◌");
+        assert!(buffer[(25, 1)].modifier.contains(Modifier::DIM), "age");
+    }
+
+    #[test]
+    fn only_a_live_agent_that_reported_a_state_has_an_age() {
+        let out = lines(&one_project(vec![
+            Agent {
+                status_since: Some(0),
+                ..with(None)
+            },
+            Agent {
+                status_since: Some(0),
+                ..agent("zsh", false, Some(Death::Exit(3)))
+            },
+            Agent {
+                status_since: Some(5),
+                ..with(Some(Status::Working))
+            },
+        ]));
+        assert_eq!(out[1], " ▪ claude              node ●");
+        assert_eq!(out[2], " ▪ zsh               exit 3 ✗");
+        assert_eq!(
+            out[3], " ▪ claude          node <1m ⠋",
+            "a clock behind the agent's"
+        );
+    }
+
+    #[test]
+    fn the_age_stays_when_the_command_has_no_room() {
+        let out = lines(&one_project(vec![Agent {
+            status_since: Some(0),
+            ..Agent {
+                status: Some(Status::Waiting),
+                ..agent("a-long-worktree-name", false, None)
+            }
+        }]));
+        assert_eq!(out[1], " ▪ a-long-worktree-name <1m ◌");
     }
 
     #[test]

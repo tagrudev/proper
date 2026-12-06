@@ -628,6 +628,7 @@ mod tests {
                         command: "claude".into(),
                         status: None,
                         kind: None,
+                        status_since: None,
                     }],
                 })
                 .collect(),
@@ -761,6 +762,7 @@ mod agent_tests {
             command: "node".into(),
             status: None,
             kind: None,
+            status_since: None,
         }
     }
 
@@ -1345,6 +1347,7 @@ mod finder_tests {
                 command: "claude".into(),
                 status: None,
                 kind: None,
+                status_since: None,
             }],
             ..entry(name, true)
         };
@@ -1415,6 +1418,7 @@ mod worktree_tests {
                         command: "claude".into(),
                         status: None,
                         kind: None,
+                        status_since: None,
                     }],
                 ),
                 entry("znaiko", vec![]),

@@ -1,0 +1,7 @@
+[[projects]]
+name = "website"
+path = "/Users/tagrudev/Projects/proper/cfg/website"
+
+[[projects]]
+name = "core"
+path = "/Users/tagrudev/Projects/proper/cfg/core"

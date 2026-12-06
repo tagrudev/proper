@@ -6,6 +6,7 @@ use std::fs;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 
@@ -322,6 +323,7 @@ impl Workspace {
             command: program.clone(),
             status: None,
             kind,
+            status_since: None,
         })
     }
 
@@ -363,15 +365,21 @@ impl Workspace {
         Ok(())
     }
 
-    /// Records what an agent reported about itself and wakes the sidebars.
+    /// Records what an agent reported about itself and wakes the sidebars. The status is
+    /// dated only when it differs from the one the pane already has.
     pub fn set_status(&self, pane_id: &str, status: Status) -> Result<()> {
+        let status = status.as_str();
+        let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
         self.server.run(&self.server.argv([
-            "set-option",
-            "-p",
+            "if-shell",
+            "-F",
             "-t",
             pane_id,
-            "@proper_status",
-            status.as_str(),
+            &format!("#{{!=:#{{@proper_status}},{status}}}"),
+            &format!(
+                "set-option -p -t {pane_id} @proper_status {status} ; \
+                 set-option -p -t {pane_id} @proper_status_since {now}"
+            ),
         ]))?;
         self.signal_change()
     }

@@ -1506,6 +1506,43 @@ mod status {
     }
 
     #[test]
+    fn a_status_is_dated_from_when_it_changed_not_from_when_it_was_last_reported() {
+        let t = TestServer::start();
+        let (ws, _config, project) = up(&t);
+        let agent = ws
+            .new_agent(&project, None, &["sleep".to_string(), "1000".to_string()])
+            .unwrap();
+        let since = || {
+            t.server
+                .list_panes()
+                .unwrap()
+                .into_iter()
+                .find(|p| p.id == agent.pane_id)
+                .unwrap()
+                .status_since
+        };
+        let now = || {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs()
+        };
+        assert_eq!(since(), None);
+
+        let before = now();
+        ws.set_status(&agent.pane_id, Status::Working).unwrap();
+        let first = since().unwrap();
+        assert!((before..=now()).contains(&first), "{first}");
+
+        std::thread::sleep(Duration::from_millis(1100));
+        ws.set_status(&agent.pane_id, Status::Working).unwrap();
+        assert_eq!(since(), Some(first), "reported again, still working");
+
+        ws.set_status(&agent.pane_id, Status::Waiting).unwrap();
+        assert!(since().unwrap() > first);
+    }
+
+    #[test]
     fn set_status_marks_the_pane_and_sidebars_show_it_quickly() {
         let t = TestServer::start();
         let (ws, _config, project) = up(&t);

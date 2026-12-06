@@ -4,7 +4,7 @@
 use std::io::stdout;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Result, bail};
 use ratatui::crossterm::event::{
@@ -54,7 +54,8 @@ impl Sidebar {
         let mut refreshed = started;
         let mut newest_buffer = self.newest_buffer();
         loop {
-            terminal.draw(|frame| render(frame, &state, started.elapsed()))?;
+            let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+            terminal.draw(|frame| render(frame, &state, started.elapsed(), now))?;
             let mut refresh_now = refreshed.elapsed() >= REFRESH || changed.take();
             if event::poll(POLL)? {
                 let input = match event::read()? {

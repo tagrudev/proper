@@ -130,7 +130,8 @@ always in the same column at the right: a dim `●` for an agent that has
 reported nothing, and a red `✗` after `exit 3` (or `signal kill`) for one that
 crashed. Agents that report their state (see below) spin in green while
 working, show a yellow `◌` when they have finished and wait for you, and a red
-`!` when they need an answer or a permission. The agent whose window is on
+`!` when they need an answer or a permission. In front of that state is how
+long they have been in it: `<1m`, `5m`, `3h`, `12d`. The agent whose window is on
 screen has its name in bold behind a blue `▎`. A project shown with `*` has
 agents but is no longer in `projects.toml`.
 
@@ -138,6 +139,8 @@ agents but is no longer in `projects.toml`.
 
 `proper status <working|waiting|attention>` run inside an agent pane marks
 that agent in every sidebar and, for `waiting` and `attention`, plays a sound.
+The sidebar counts an agent's time in a state from the first report of it, so
+a prompt sent to an agent that is already working does not start it over.
 Outside a proper pane it does nothing, so it is safe in any Claude Code
 session. Wire it to Claude Code hooks in `~/.claude/settings.json`:
 
@@ -161,7 +164,8 @@ profile.
 - Window `home` holds the sidebar and a hint pane; it anchors the session so
   killing every agent never kills the server.
 - Each agent window is named `project/agent`. Panes carry `@proper_role`,
-  `@proper_project`, `@proper_agent` and `@proper_kind` options; that is the
+  `@proper_project`, `@proper_agent` and `@proper_kind` options, and
+  `@proper_status` with `@proper_status_since` once they report; that is the
   only state besides `projects.toml` and the hand-written `launchers.toml` in
   `~/.config/proper`.
 - Every sidebar re-reads `tmux list-panes -a` when a tmux hook signals a
