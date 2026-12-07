@@ -238,6 +238,19 @@ mod bootstrap {
     }
 
     #[test]
+    fn panes_spend_no_row_on_a_title() {
+        let t = TestServer::start();
+        let (ws, _config) = workspace(&t);
+        ws.bootstrap(None).unwrap();
+
+        let status = t
+            .server
+            .run(&t.server.argv(["show-options", "-gv", "pane-border-status"]))
+            .unwrap();
+        assert_eq!(status.trim(), "off");
+    }
+
+    #[test]
     fn bootstrapping_twice_is_an_error_rather_than_a_second_session() {
         let t = TestServer::start();
         let (ws, _config) = workspace(&t);
@@ -1430,79 +1443,6 @@ mod status {
         t.server
             .run(&t.server.argv(["capture-pane", "-p", "-t", pane]))
             .unwrap()
-    }
-
-    #[test]
-    fn every_pane_is_titled_on_its_top_border_by_what_it_holds() {
-        let t = TestServer::start();
-        let (ws, _config, project) = up(&t);
-        let agent = ws
-            .new_agent(&project, None, &["sleep".to_string(), "1000".to_string()])
-            .unwrap();
-        let title = |pane: &str| {
-            t.server
-                .run(&t.server.argv([
-                    "display-message",
-                    "-p",
-                    "-t",
-                    pane,
-                    "#{E:pane-border-format}",
-                ]))
-                .unwrap()
-        };
-        let option = |name: &str| {
-            t.server
-                .run(&t.server.argv(["show-options", "-gv", name]))
-                .unwrap()
-        };
-        assert_eq!(option("pane-border-status").trim(), "top");
-
-        let panes = t.server.list_panes().unwrap();
-        let pane_with = |role| panes.iter().find(|p| p.role == Some(role)).unwrap();
-        assert!(title(&pane_with(Role::Sidebar).id).contains(" agents "));
-        assert!(title(&pane_with(Role::Hint).id).contains(" proper "));
-
-        let untold = title(&agent.pane_id);
-        assert!(untold.contains(" sleep "), "{untold}");
-        assert!(untold.contains("project "), "{untold}");
-        for mark in ["●", "◌", "!", "✗"] {
-            assert!(!untold.contains(mark), "{untold}");
-        }
-
-        for (status, mark) in [
-            (Status::Working, "● "),
-            (Status::Waiting, "◌ "),
-            (Status::Attention, "! "),
-        ] {
-            ws.set_status(&agent.pane_id, status).unwrap();
-            let told = title(&agent.pane_id);
-            assert!(told.contains(mark), "{status:?}: {told}");
-        }
-    }
-
-    #[test]
-    fn a_crashed_agent_is_marked_dead_on_its_top_border() {
-        let t = TestServer::start();
-        let (ws, _config, project) = up(&t);
-        let agent = ws
-            .new_agent(
-                &project,
-                Some("crash"),
-                &["sh".to_string(), "-c".to_string(), "exit 3".to_string()],
-            )
-            .unwrap();
-        let title = || {
-            t.server
-                .run(&t.server.argv([
-                    "display-message",
-                    "-p",
-                    "-t",
-                    &agent.pane_id,
-                    "#{E:pane-border-format}",
-                ]))
-                .unwrap()
-        };
-        assert!(wait_until(|| title().contains("✗ ")), "{}", title());
     }
 
     #[test]
